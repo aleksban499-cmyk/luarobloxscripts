@@ -1,11 +1,48 @@
 --!strict
 return function(ctx: any)
-	local Players: Players = ctx.Players
-	local Lighting: Lighting = ctx.Lighting
-	local RunService: RunService = ctx.RunService
-	local UserInputService: UserInputService = ctx.UserInputService
-	local State = ctx.State
-	local H = ctx.Helpers
+	ctx = ctx or {}
+	local Players: Players = ctx.Players or game:GetService("Players")
+	local Lighting: Lighting = ctx.Lighting or game:GetService("Lighting")
+	local RunService: RunService = ctx.RunService or game:GetService("RunService")
+	local UserInputService: UserInputService = ctx.UserInputService or game:GetService("UserInputService")
+	local State = ctx.State or { Values = {}, Library = {} }
+
+	local H = ctx.Helpers or {}
+	local function isOn(id: string): boolean
+		if type(H.isOn) == "function" then return H.isOn(id) end
+		local v = State.Values and State.Values[id]
+		return v ~= nil and v.on == true
+	end
+	local function getAmt(id: string, fallback: number): number
+		if type(H.getAmt) == "function" then return H.getAmt(id, fallback) end
+		local v = State.Values and State.Values[id]
+		return if v and type(v.amount) == "number" and v.amount > 0 then v.amount else fallback
+	end
+	local function getColor3(id: string, fallback: Color3): Color3
+		if type(H.getColor3) == "function" then return H.getColor3(id, fallback) end
+		local v = State.Values and State.Values[id]
+		local c = v and v.color
+		if type(c) == "table" then
+			return Color3.new(
+				math.clamp(tonumber(c[1]) or fallback.R, 0, 1),
+				math.clamp(tonumber(c[2]) or fallback.G, 0, 1),
+				math.clamp(tonumber(c[3]) or fallback.B, 0, 1)
+			)
+		end
+		return fallback
+	end
+	local function isFriendTarget(plr: Player): boolean
+		if type(H.isFriendTarget) == "function" then return H.isFriendTarget(plr) end
+		local ok, res = pcall(function() return Players.LocalPlayer:IsFriendsWith(plr.UserId) end)
+		if ok and res then return true end
+		local friendList = State.Library and State.Library["6/0/"]
+		return friendList ~= nil and friendList[plr.Name] ~= nil
+	end
+	local function setFreecamActive(enable: boolean)
+		if type(ctx.SetFreecamActive) == "function" then
+			pcall(ctx.SetFreecamActive, enable)
+		end
+	end
 
 	local mounted = false
 	local stepConn: RBXScriptConnection? = nil
@@ -19,6 +56,8 @@ return function(ctx: any)
 		fogStart = Lighting.FogStart,
 		globalShadows = Lighting.GlobalShadows,
 		brightness = Lighting.Brightness,
+		ambient = Lighting.Ambient,
+		outdoorAmbient = Lighting.OutdoorAmbient,
 	}
 	local weatherApplied = false
 	local lowGfxApplied = false
@@ -34,12 +73,13 @@ return function(ctx: any)
 	local lastFakeLag = 0
 	local lastAutoLoot = 0
 	local lastFriendGuard = 0
+	local lastLowGfxScan = 0
 	local warpPart: Part? = nil
 
 	local function setFreecam(enable: boolean)
 		if enable == freecamActive then return end
 		freecamActive = enable
-		ctx.SetFreecamActive(enable)
+		setFreecamActive(enable)
 		local cam = workspace.CurrentCamera
 		local hum = Players.LocalPlayer.Character and Players.LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
 		if enable then
@@ -79,27 +119,40 @@ return function(ctx: any)
 	local function applyWeather(enable: boolean)
 		if enable and not weatherApplied then
 			weatherApplied = true
-			local col = H.getColor3("4/0/CHANGE WEATHER", Color3.fromRGB(145, 175, 225))
+			local col = getColor3("4/0/CHANGE WEATHER", Color3.fromRGB(145, 175, 225))
 			Lighting.Ambient = col; Lighting.OutdoorAmbient = col:Lerp(Color3.new(1, 1, 1), 0.35)
 			Lighting.Brightness = 2.4; Lighting.GlobalShadows = false
 		elseif not enable and weatherApplied then
-			weatherApplied = false; Lighting.GlobalShadows = backup.globalShadows; Lighting.Brightness = backup.brightness
+			weatherApplied = false
+			Lighting.GlobalShadows = backup.globalShadows
+			Lighting.Brightness = backup.brightness
+			Lighting.Ambient = backup.ambient
+			Lighting.OutdoorAmbient = backup.outdoorAmbient
 		end
 	end
 
-	local function applyLowGfx(enable: boolean)
-		if enable and not lowGfxApplied then
-			lowGfxApplied = true; Lighting.GlobalShadows = false
-			for _, d in ipairs(workspace:GetDescendants()) do
-				if d:IsA("BasePart") and d.Material ~= Enum.Material.SmoothPlastic then
-					savedMats[d] = d.Material; d.Material = Enum.Material.SmoothPlastic
-				elseif d:IsA("ParticleEmitter") or d:IsA("Trail") then
-					(d :: any).Enabled = false
+	local function applyLowGfx(enable: boolean, forceScan: boolean)
+		if enable then
+			if not lowGfxApplied then
+				lowGfxApplied = true
+				Lighting.GlobalShadows = false
+			end
+			if forceScan then
+				for _, d in ipairs(workspace:GetDescendants()) do
+					if d:IsA("BasePart") and d.Material ~= Enum.Material.SmoothPlastic then
+						if savedMats[d] == nil then savedMats[d] = d.Material end
+						d.Material = Enum.Material.SmoothPlastic
+					elseif d:IsA("ParticleEmitter") or d:IsA("Trail") then
+						(d :: any).Enabled = false
+					end
 				end
 			end
-		elseif not enable and lowGfxApplied then
-			lowGfxApplied = false; Lighting.GlobalShadows = backup.globalShadows
-			for part, mat in pairs(savedMats) do if part and part.Parent then part.Material = mat end end
+		elseif lowGfxApplied then
+			lowGfxApplied = false
+			Lighting.GlobalShadows = backup.globalShadows
+			for part, mat in pairs(savedMats) do
+				if part and part.Parent then part.Material = mat end
+			end
 			table.clear(savedMats)
 		end
 	end
@@ -107,7 +160,7 @@ return function(ctx: any)
 	local function teleportToWaypoint()
 		local hrp = Players.LocalPlayer.Character and Players.LocalPlayer.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 		if not hrp then return end
-		local coords = State.Library["6/5/"]
+		local coords = State.Library and State.Library["6/5/"]
 		if type(coords) == "table" then
 			for _, raw in pairs(coords) do
 				if type(raw) == "string" then
@@ -127,7 +180,7 @@ return function(ctx: any)
 
 		idledConn = lp.Idled:Connect(function()
 			local cam = workspace.CurrentCamera
-			if H.isOn("4/0/ANTI AFK") and cam then cam.CFrame = cam.CFrame * CFrame.Angles(0, 0.001, 0) end
+			if isOn("4/0/ANTI AFK") and cam then cam.CFrame = cam.CFrame * CFrame.Angles(0, 0.001, 0) end
 		end)
 		lookConn = UserInputService.InputChanged:Connect(function(i: InputObject)
 			if freecamActive and i.UserInputType == Enum.UserInputType.MouseMovement then
@@ -136,7 +189,7 @@ return function(ctx: any)
 			end
 		end)
 		mouseConn = mouse.Button1Down:Connect(function()
-			if H.isOn("4/0/CLICK WARP") and warpPart and warpPart.Transparency < 1 then
+			if isOn("4/0/CLICK WARP") and warpPart and warpPart.Transparency < 1 then
 				local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if hrp then hrp.CFrame = CFrame.new(warpPart.Position + Vector3.new(0, 2, 0)) end
 			end
@@ -146,7 +199,7 @@ return function(ctx: any)
 			local cam = workspace.CurrentCamera
 			if not cam then return end
 
-			local fcOn = H.isOn("4/0/FREE CAMERA")
+			local fcOn = isOn("4/0/FREE CAMERA")
 			setFreecam(fcOn)
 			if fcOn then
 				local move = Vector3.zero
@@ -157,43 +210,61 @@ return function(ctx: any)
 				if UserInputService:IsKeyDown(Enum.KeyCode.D) then move += rot.RightVector end
 				if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.yAxis end
 				if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.yAxis end
-				freecamCFrame = CFrame.new(freecamCFrame.Position + move * math.max(15, H.getAmt("4/0/FREE CAMERA", 65)) * dt) * rot
+				freecamCFrame = CFrame.new(freecamCFrame.Position + move * math.max(15, getAmt("4/0/FREE CAMERA", 65)) * dt) * rot
 				cam.CFrame = freecamCFrame
 			end
 
-			setCharNoCollide(H.isOn("4/0/NO COLLISION") or H.isOn("4/0/NO CLIP"))
-			applyWeather(H.isOn("4/0/CHANGE WEATHER"))
-			applyLowGfx(H.isOn("4/0/LOW GRAPHICS"))
+			setCharNoCollide(isOn("4/0/NO COLLISION") or isOn("4/0/NO CLIP"))
+			applyWeather(isOn("4/0/CHANGE WEATHER"))
 
-			if H.isOn("4/0/NO FOG") then
+			local lowGfxOn = isOn("4/0/LOW GRAPHICS")
+			local shouldScan = false
+			if lowGfxOn and os.clock() - lastLowGfxScan >= 3 then
+				lastLowGfxScan = os.clock()
+				shouldScan = true
+			end
+			applyLowGfx(lowGfxOn, shouldScan)
+
+			if isOn("4/0/NO FOG") then
 				Lighting.FogEnd = 1e6; Lighting.FogStart = 1e6
-				for _, d in ipairs(Lighting:GetChildren()) do if d:IsA("Atmosphere") then (d :: any).Density = 0 end end
+				for _, d in ipairs(Lighting:GetChildren()) do
+					if d:IsA("Atmosphere") then (d :: any).Density = 0 end
+				end
 			end
-			if H.isOn("4/0/CHANGE TIME") then
-				local v = State.Values["4/0/CHANGE TIME"]
-				Lighting.ClockTime = if v and v.amount > 0 then (v.amount % 24) else 14
+			if isOn("4/0/CHANGE TIME") then
+				local v = State.Values and State.Values["4/0/CHANGE TIME"]
+				Lighting.ClockTime = if v and type(v.amount) == "number" then (v.amount % 24) else 14
 			end
-			if H.isOn("4/0/FREEZE TIME") then
+			if isOn("4/0/FREEZE TIME") then
 				if frozenClockTime == nil then frozenClockTime = Lighting.ClockTime end
 				Lighting.ClockTime = frozenClockTime
 			else
 				frozenClockTime = nil
 			end
-			if H.isOn("4/0/DISABLE IDLE CAMERA") then pcall(function() lp.CameraMode = Enum.CameraMode.Classic end) end
-			if H.isOn("4/0/TELEPORT TO WAYPOINT") then State.Values["4/0/TELEPORT TO WAYPOINT"].on = false; teleportToWaypoint() end
+			if isOn("4/0/DISABLE IDLE CAMERA") then pcall(function() lp.CameraMode = Enum.CameraMode.Classic end) end
+			if isOn("4/0/TELEPORT TO WAYPOINT") then
+				local v = State.Values and State.Values["4/0/TELEPORT TO WAYPOINT"]
+				if v then v.on = false end
+				teleportToWaypoint()
+			end
 
-			if H.isOn("4/0/FAKE LAGS") and os.clock() - lastFakeLag >= 0.65 then
+			if isOn("4/0/FAKE LAGS") and os.clock() - lastFakeLag >= 0.65 then
 				lastFakeLag = os.clock()
 				local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
-				if hrp then hrp.Anchored = true; task.delay(0.12, function() if hrp and hrp.Parent then hrp.Anchored = false end end) end
-			end
-			if H.isOn("4/0/NO FRIEND DAMAGE") and os.clock() - lastFriendGuard >= 0.4 then
-				lastFriendGuard = os.clock()
-				for _, plr in ipairs(Players:GetPlayers()) do
-					if plr ~= lp and H.isFriendTarget(plr) and plr.Character then plr.Character:SetAttribute("Friendly", true) end
+				if hrp then
+					hrp.Anchored = true
+					task.delay(0.12, function() if hrp and hrp.Parent then hrp.Anchored = false end end)
 				end
 			end
-			if H.isOn("4/0/AUTO LOOT") and os.clock() - lastAutoLoot >= 0.5 then
+			if isOn("4/0/NO FRIEND DAMAGE") and os.clock() - lastFriendGuard >= 0.4 then
+				lastFriendGuard = os.clock()
+				for _, plr in ipairs(Players:GetPlayers()) do
+					if plr ~= lp and isFriendTarget(plr) and plr.Character then
+						plr.Character:SetAttribute("Friendly", true)
+					end
+				end
+			end
+			if isOn("4/0/AUTO LOOT") and os.clock() - lastAutoLoot >= 0.5 then
 				lastAutoLoot = os.clock()
 				local hrp = lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if hrp then
@@ -207,7 +278,7 @@ return function(ctx: any)
 				end
 			end
 
-			local cwOn = H.isOn("4/0/CLICK WARP")
+			local cwOn = isOn("4/0/CLICK WARP")
 			if cwOn and not warpPart then
 				local p = Instance.new("Part")
 				p.Size = Vector3.new(2.5, 1.5, 3.5); p.CanCollide = false; p.Anchored = true; p.Transparency = 0.7; p.Color = Color3.fromRGB(64, 132, 255); p.Material = Enum.Material.Neon; p.Parent = workspace
@@ -222,7 +293,12 @@ return function(ctx: any)
 				if lp.Character then table.insert(fList, lp.Character) end
 				params.FilterDescendantsInstances = fList
 				local hit = workspace:Raycast(r.Origin, r.Direction * 1000, params)
-				if hit then warpPart.Position = hit.Position + Vector3.new(0, warpPart.Size.Y * 0.5, 0); warpPart.Transparency = 0.7 else warpPart.Transparency = 1 end
+				if hit then
+					warpPart.Position = hit.Position + Vector3.new(0, warpPart.Size.Y * 0.5, 0)
+					warpPart.Transparency = 0.7
+				else
+					warpPart.Transparency = 1
+				end
 			end
 		end)
 	end
@@ -233,8 +309,9 @@ return function(ctx: any)
 		if lookConn then lookConn:Disconnect(); lookConn = nil end
 		if idledConn then idledConn:Disconnect(); idledConn = nil end
 		if mouseConn then mouseConn:Disconnect(); mouseConn = nil end
-		setFreecam(false); setCharNoCollide(false); applyWeather(false); applyLowGfx(false)
+		setFreecam(false); setCharNoCollide(false); applyWeather(false); applyLowGfx(false, false)
 		Lighting.FogEnd = backup.fogEnd; Lighting.FogStart = backup.fogStart; Lighting.ClockTime = backup.clockTime
+		Lighting.Ambient = backup.ambient; Lighting.OutdoorAmbient = backup.outdoorAmbient
 		if warpPart then warpPart:Destroy(); warpPart = nil end
 	end
 
