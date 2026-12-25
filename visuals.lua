@@ -1,11 +1,118 @@
 --!strict
 return function(ctx: any)
-	local Players: Players = ctx.Players
-	local RunService: RunService = ctx.RunService
+	ctx = ctx or {}
+	local Players: Players = ctx.Players or game:GetService("Players")
+	local RunService: RunService = ctx.RunService or game:GetService("RunService")
+	local Lighting: Lighting = ctx.Lighting or game:GetService("Lighting")
+	local UserInputService: UserInputService = ctx.UserInputService or game:GetService("UserInputService")
 	local ScreenGui: ScreenGui = ctx.ScreenGui
-	local State = ctx.State
-	local Theme = ctx.Theme
-	local H = ctx.Helpers
+	local State = ctx.State or { Values = {}, Library = {} }
+	local Theme = ctx.Theme or {
+		Panel = Color3.fromRGB(11, 12, 15),
+		Stroke = Color3.fromRGB(42, 45, 52),
+		Text = Color3.fromRGB(238, 241, 246),
+		BlueGlow = Color3.fromRGB(64, 132, 255),
+		Amber = Color3.fromRGB(238, 168, 24),
+	}
+	local TechFont = ctx.TechFont or {
+		Bold = Enum.Font.GothamBold,
+		Medium = Enum.Font.GothamMedium,
+	}
+
+	local function New(class: string, props: { [string]: any }): Instance
+		if type(ctx.New) == "function" then
+			return ctx.New(class, props)
+		end
+		local inst = Instance.new(class)
+		for k, v in pairs(props) do
+			(inst :: any)[k] = v
+		end
+		return inst
+	end
+
+	local function Corner(p: GuiObject, r: number?)
+		if type(ctx.Corner) == "function" then
+			return ctx.Corner(p, r)
+		end
+		return New("UICorner", { CornerRadius = UDim.new(0, r or 8), Parent = p })
+	end
+
+	local function Stroke(p: GuiObject, c: Color3?, t: number?, tr: number?)
+		if type(ctx.Stroke) == "function" then
+			return ctx.Stroke(p, c, t, tr)
+		end
+		return New("UIStroke", { Color = c or Theme.Stroke, Thickness = t or 1, Transparency = tr or 0.35, Parent = p })
+	end
+
+	local function tr(s: string): string
+		if type(ctx.tr) == "function" then
+			return ctx.tr(s)
+		end
+		return s
+	end
+
+	local H = ctx.Helpers or {}
+	local function isOn(id: string): boolean
+		if type(H.isOn) == "function" then return H.isOn(id) end
+		local v = State.Values and State.Values[id]
+		return v ~= nil and v.on == true
+	end
+	local function getAmt(id: string, fallback: number): number
+		if type(H.getAmt) == "function" then return H.getAmt(id, fallback) end
+		local v = State.Values and State.Values[id]
+		return if v and type(v.amount) == "number" and v.amount > 0 then v.amount else fallback
+	end
+	local function getColor3(id: string, fallback: Color3): Color3
+		if type(H.getColor3) == "function" then return H.getColor3(id, fallback) end
+		local v = State.Values and State.Values[id]
+		local c = v and v.color
+		if type(c) == "table" then
+			return Color3.new(
+				math.clamp(tonumber(c[1]) or fallback.R, 0, 1),
+				math.clamp(tonumber(c[2]) or fallback.G, 0, 1),
+				math.clamp(tonumber(c[3]) or fallback.B, 0, 1)
+			)
+		end
+		return fallback
+	end
+	local function isFriendTarget(plr: Player): boolean
+		if type(H.isFriendTarget) == "function" then return H.isFriendTarget(plr) end
+		local ok, res = pcall(function() return Players.LocalPlayer:IsFriendsWith(plr.UserId) end)
+		if ok and res then return true end
+		local friendList = State.Library and State.Library["6/0/"]
+		return friendList ~= nil and friendList[plr.Name] ~= nil
+	end
+	local function isAdminPlayer(plr: Player): boolean
+		if type(H.isAdminPlayer) == "function" then return H.isAdminPlayer(plr) end
+		local char = plr.Character
+		if char then
+			if char:FindFirstChildWhichIsA("ForceField") then return true end
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum and (hum.MaxHealth >= 1e6 or hum.Health >= 1e6) then return true end
+		end
+		local teamName = plr.Team and string.lower(plr.Team.Name) or ""
+		return string.find(teamName, "admin", 1, true) ~= nil or string.find(teamName, "mod", 1, true) ~= nil
+	end
+	local function isPlayerDead(char: Model, hum: Humanoid): boolean
+		if type(H.isPlayerDead) == "function" then return H.isPlayerDead(char, hum) end
+		return hum.Health <= 0
+	end
+	local function getArmorValue(plr: Player, char: Model): (number, number)
+		if type(H.getArmorValue) == "function" then return H.getArmorValue(plr, char) end
+		local arm = tonumber(char:GetAttribute("Armor") or plr:GetAttribute("Armor")) or 0
+		local maxArm = tonumber(char:GetAttribute("MaxArmor") or plr:GetAttribute("MaxArmor")) or 100
+		return arm, math.max(maxArm, 1)
+	end
+	local function getCachedNpcs(): { Model }
+		if type(H.getCachedNpcs) == "function" then return H.getCachedNpcs() end
+		local out: { Model } = {}
+		for _, inst in ipairs(workspace:GetChildren()) do
+			if inst:IsA("Model") and Players:GetPlayerFromCharacter(inst) == nil and inst:FindFirstChildOfClass("Humanoid") then
+				table.insert(out, inst)
+			end
+		end
+		return out
+	end
 
 	type VisualEntry = {
 		highlight: Highlight?,
@@ -25,6 +132,7 @@ return function(ctx: any)
 		uiHpFg: Frame?,
 		uiArmBg: Frame?,
 		uiArmFg: Frame?,
+		uiTracer: Frame?,
 	}
 
 	local drw: any = (Drawing :: any)
@@ -32,7 +140,7 @@ return function(ctx: any)
 	if type(drw) == "table" and type(drw.new) == "function" then
 		local ok = pcall(function()
 			local test = drw.new("Line")
-			test:Remove()
+			if test then test:Remove() end
 		end)
 		hasDrawing = ok
 	end
@@ -62,33 +170,51 @@ return function(ctx: any)
 	local vehEspData: { [Instance]: VisualEntry } = {}
 	local objEspData: { [Instance]: VisualEntry } = {}
 
-	local EspLayer = ctx.New("Frame", {
+	local fallbackGui: ScreenGui? = nil
+	local parentGui: Instance = ScreenGui
+	if not parentGui then
+		local lp = Players.LocalPlayer
+		local pg = lp and lp:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			local sg = Instance.new("ScreenGui")
+			sg.Name = "OrbitEspFallbackGui"
+			sg.ResetOnSpawn = false
+			sg.IgnoreGuiInset = true
+			sg.DisplayOrder = 999
+			sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+			sg.Parent = pg
+			fallbackGui = sg
+			parentGui = sg
+		end
+	end
+
+	local EspLayer = New("Frame", {
 		Name = "OrbitEspFallbackLayer",
 		Size = UDim2.new(1, 0, 1, 0),
 		BackgroundTransparency = 1,
 		Visible = false,
 		ZIndex = 12,
-		Parent = ScreenGui,
+		Parent = parentGui,
 	}) :: Frame
 
-	local CrosshairGui = ctx.New("Frame", { Name = "OrbitCrosshair", Size = UDim2.new(0, 18, 0, 18), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 30, Parent = ScreenGui }) :: Frame
-	local crossH = ctx.New("Frame", { Size = UDim2.new(1, 0, 0, 2), Position = UDim2.new(0, 0, 0.5, -1), BackgroundColor3 = Theme.BlueGlow, BorderSizePixel = 0, Parent = CrosshairGui }) :: Frame
-	local crossV = ctx.New("Frame", { Size = UDim2.new(0, 2, 1, 0), Position = UDim2.new(0.5, -1, 0, 0), BackgroundColor3 = Theme.BlueGlow, BorderSizePixel = 0, Parent = CrosshairGui }) :: Frame
+	local CrosshairGui = New("Frame", { Name = "OrbitCrosshair", Size = UDim2.new(0, 18, 0, 18), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundTransparency = 1, Visible = false, ZIndex = 30, Parent = parentGui }) :: Frame
+	local crossH = New("Frame", { Size = UDim2.new(1, 0, 0, 2), Position = UDim2.new(0, 0, 0.5, -1), BackgroundColor3 = Theme.BlueGlow, BorderSizePixel = 0, Parent = CrosshairGui }) :: Frame
+	local crossV = New("Frame", { Size = UDim2.new(0, 2, 1, 0), Position = UDim2.new(0.5, -1, 0, 0), BackgroundColor3 = Theme.BlueGlow, BorderSizePixel = 0, Parent = CrosshairGui }) :: Frame
 
-	local MiscOverlay = ctx.New("Frame", { Name = "OrbitMiscOverlay", Size = UDim2.new(0, 250, 0, 148), Position = UDim2.new(0, 18, 0.5, -74), BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.25, Visible = false, ZIndex = 28, Parent = ScreenGui }) :: Frame
-	ctx.Corner(MiscOverlay, 8); ctx.Stroke(MiscOverlay, Theme.Stroke, 1, 0.35)
-	local MiscText = ctx.New("TextLabel", { Size = UDim2.new(1, -16, 1, -12), Position = UDim2.new(0, 8, 0, 6), BackgroundTransparency = 1, Text = "", TextColor3 = Theme.Text, Font = ctx.TechFont.Medium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, Parent = MiscOverlay }) :: TextLabel
+	local MiscOverlay = New("Frame", { Name = "OrbitMiscOverlay", Size = UDim2.new(0, 250, 0, 148), Position = UDim2.new(0, 18, 0.5, -74), BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.25, Visible = false, ZIndex = 28, Parent = parentGui }) :: Frame
+	Corner(MiscOverlay, 8); Stroke(MiscOverlay, Theme.Stroke, 1, 0.35)
+	local MiscText = New("TextLabel", { Size = UDim2.new(1, -16, 1, -12), Position = UDim2.new(0, 8, 0, 6), BackgroundTransparency = 1, Text = "", TextColor3 = Theme.Text, Font = TechFont.Medium, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true, Parent = MiscOverlay }) :: TextLabel
 
-	local RadarBox = ctx.New("Frame", { Name = "OrbitRadar", Size = UDim2.new(0, 176, 0, 176), Position = UDim2.new(1, -194, 1, -194), BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.25, Visible = false, ZIndex = 28, Parent = ScreenGui }) :: Frame
-	ctx.Corner(RadarBox, 88); ctx.Stroke(RadarBox, Theme.BlueGlow, 1.2, 0.35)
-	ctx.New("Frame", { Size = UDim2.new(0, 6, 0, 6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = RadarBox })
+	local RadarBox = New("Frame", { Name = "OrbitRadar", Size = UDim2.new(0, 176, 0, 176), Position = UDim2.new(1, -194, 1, -194), BackgroundColor3 = Theme.Panel, BackgroundTransparency = 0.25, Visible = false, ZIndex = 28, Parent = parentGui }) :: Frame
+	Corner(RadarBox, 88); Stroke(RadarBox, Theme.BlueGlow, 1.2, 0.35)
+	New("Frame", { Size = UDim2.new(0, 6, 0, 6), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 0), BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0, Parent = RadarBox })
 
 	local radarDots: { Frame } = {}
 	local function getRadarDot(i: number): Frame
 		local dot = radarDots[i]
 		if not dot then
-			dot = ctx.New("Frame", { Size = UDim2.new(0, 6, 0, 6), AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, Parent = RadarBox }) :: Frame
-			ctx.Corner(dot, 3)
+			dot = New("Frame", { Size = UDim2.new(0, 6, 0, 6), AnchorPoint = Vector2.new(0.5, 0.5), BorderSizePixel = 0, Parent = RadarBox }) :: Frame
+			Corner(dot, 3)
 			radarDots[i] = dot
 		end
 		return dot
@@ -127,6 +253,7 @@ return function(ctx: any)
 		if d.uiLabel then d.uiLabel.Visible = false end
 		if d.uiHpBg then d.uiHpBg.Visible = false end
 		if d.uiArmBg then d.uiArmBg.Visible = false end
+		if d.uiTracer then d.uiTracer.Visible = false end
 	end
 
 	local function destroyVisualEntry(d: VisualEntry)
@@ -140,6 +267,7 @@ return function(ctx: any)
 		if d.uiLabel then d.uiLabel:Destroy(); d.uiLabel = nil end
 		if d.uiHpBg then d.uiHpBg:Destroy(); d.uiHpBg = nil; d.uiHpFg = nil end
 		if d.uiArmBg then d.uiArmBg:Destroy(); d.uiArmBg = nil; d.uiArmFg = nil end
+		if d.uiTracer then d.uiTracer:Destroy(); d.uiTracer = nil end
 	end
 
 	local function clearVisualMap(map: { [any]: VisualEntry })
@@ -156,19 +284,19 @@ return function(ctx: any)
 
 	local function ensureUiBox(d: VisualEntry)
 		if d.uiBox then return end
-		local box = ctx.New("Frame", { BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, Parent = EspLayer }) :: Frame
-		local stroke = ctx.Stroke(box, Theme.BlueGlow, 1.5, 0) :: UIStroke
+		local box = New("Frame", { BackgroundTransparency = 1, BorderSizePixel = 0, Visible = false, Parent = EspLayer }) :: Frame
+		local stroke = Stroke(box, Theme.BlueGlow, 1.5, 0) :: UIStroke
 		d.uiBox = box
 		d.uiStroke = stroke
 	end
 
 	local function ensureUiLabel(d: VisualEntry)
 		if d.uiLabel then return end
-		local lbl = ctx.New("TextLabel", {
+		local lbl = New("TextLabel", {
 			BackgroundTransparency = 1,
 			TextColor3 = Theme.Text,
 			TextStrokeTransparency = 0.25,
-			Font = ctx.TechFont.Bold,
+			Font = TechFont.Bold,
 			TextSize = 12,
 			Visible = false,
 			Parent = EspLayer,
@@ -178,18 +306,29 @@ return function(ctx: any)
 
 	local function ensureUiHp(d: VisualEntry)
 		if d.uiHpBg then return end
-		local bg = ctx.New("Frame", { BackgroundColor3 = Color3.fromRGB(15, 15, 18), BorderSizePixel = 0, Visible = false, Parent = EspLayer }) :: Frame
-		local fg = ctx.New("Frame", { BackgroundColor3 = Color3.fromRGB(80, 220, 100), BorderSizePixel = 0, Size = UDim2.new(1, 0, 1, 0), Parent = bg }) :: Frame
+		local bg = New("Frame", { BackgroundColor3 = Color3.fromRGB(15, 15, 18), BorderSizePixel = 0, Visible = false, Parent = EspLayer }) :: Frame
+		local fg = New("Frame", { BackgroundColor3 = Color3.fromRGB(80, 220, 100), BorderSizePixel = 0, Size = UDim2.new(1, 0, 1, 0), Parent = bg }) :: Frame
 		d.uiHpBg = bg
 		d.uiHpFg = fg
 	end
 
 	local function ensureUiArm(d: VisualEntry)
 		if d.uiArmBg then return end
-		local bg = ctx.New("Frame", { BackgroundColor3 = Color3.fromRGB(15, 15, 18), BorderSizePixel = 0, Visible = false, Parent = EspLayer }) :: Frame
-		local fg = ctx.New("Frame", { BackgroundColor3 = Color3.fromRGB(70, 155, 255), BorderSizePixel = 0, Size = UDim2.new(1, 0, 1, 0), Parent = bg }) :: Frame
+		local bg = New("Frame", { BackgroundColor3 = Color3.fromRGB(15, 15, 18), BorderSizePixel = 0, Visible = false, Parent = EspLayer }) :: Frame
+		local fg = New("Frame", { BackgroundColor3 = Color3.fromRGB(70, 155, 255), BorderSizePixel = 0, Size = UDim2.new(1, 0, 1, 0), Parent = bg }) :: Frame
 		d.uiArmBg = bg
 		d.uiArmFg = fg
+	end
+
+	local function ensureUiTracer(d: VisualEntry)
+		if d.uiTracer then return end
+		local line = New("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			BorderSizePixel = 0,
+			Visible = false,
+			Parent = EspLayer,
+		}) :: Frame
+		d.uiTracer = line
 	end
 
 	local function renderBoxAndBars(cam: Camera, d: VisualEntry, model: Model, color: Color3, hp: number?, maxHp: number?, armor: number?, maxArmor: number?, opts: any)
@@ -287,7 +426,6 @@ return function(ctx: any)
 				d.text.Text = opts.text; d.text.Position = Vector2.new((minX + maxX) * 0.5, minY - 16); d.text.Color = color; d.text.Visible = true
 			elseif d.text then d.text.Visible = false end
 		else
-			-- Fallback на ScreenGui (работает в Studio и в экзекуторах без Drawing API)
 			if opts.box2d or opts.box3d then
 				ensureUiBox(d)
 				local box = d.uiBox :: Frame
@@ -298,6 +436,22 @@ return function(ctx: any)
 				box.Visible = true
 			elseif d.uiBox then
 				d.uiBox.Visible = false
+			end
+
+			if opts.tracer then
+				ensureUiTracer(d)
+				local line = d.uiTracer :: Frame
+				local pA: Vector2 = opts.origin
+				local pB = Vector2.new((minX + maxX) * 0.5, maxY)
+				local delta = pB - pA
+				local len = math.max(1, delta.Magnitude)
+				line.Size = UDim2.fromOffset(len, 1.5)
+				line.Position = UDim2.fromOffset((pA.X + pB.X) * 0.5, (pA.Y + pB.Y) * 0.5)
+				line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+				line.BackgroundColor3 = color
+				line.Visible = true
+			elseif d.uiTracer then
+				d.uiTracer.Visible = false
 			end
 
 			if opts.hpBar and hp and maxHp and maxHp > 0 then
@@ -345,9 +499,9 @@ return function(ctx: any)
 
 	local function collectEnabledNames(): { string }
 		local out: { string } = {}
-		for id, v in pairs(State.Values) do
+		for id, v in pairs(State.Values or {}) do
 			if v.on and not string.match(id, "/master$") then
-				table.insert(out, ctx.tr(string.match(id, "([^/]+)$") or id))
+				table.insert(out, tr(string.match(id, "([^/]+)$") or id))
 			end
 		end
 		table.sort(out)
@@ -375,18 +529,18 @@ return function(ctx: any)
 			local myChar = lp.Character
 			local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart") :: BasePart?
 
-			CrosshairGui.Visible = H.isOn("1/7/CROSSHAIR")
-			local crossCol = H.getColor3("1/7/CROSSHAIR", Theme.BlueGlow)
+			CrosshairGui.Visible = isOn("1/7/CROSSHAIR")
+			local crossCol = getColor3("1/7/CROSSHAIR", Theme.BlueGlow)
 			crossH.BackgroundColor3 = crossCol; crossV.BackgroundColor3 = crossCol
 
-			local showP = H.isOn("1/7/PLAYERS AROUND")
-			local showA = H.isOn("1/7/ADMINS AROUND")
-			local showM = H.isOn("1/7/ADMIN MONITOR")
-			local showE = H.isOn("1/7/ENABLED FUNCTIONS")
+			local showP = isOn("1/7/PLAYERS AROUND")
+			local showA = isOn("1/7/ADMINS AROUND")
+			local showM = isOn("1/7/ADMIN MONITOR")
+			local showE = isOn("1/7/ENABLED FUNCTIONS")
 			local adminsList: { string } = {}; local nearPlayers = 0
 			for _, plr in ipairs(Players:GetPlayers()) do
 				if plr == lp then continue end
-				if H.isAdminPlayer(plr) then table.insert(adminsList, plr.Name) end
+				if isAdminPlayer(plr) then table.insert(adminsList, plr.Name) end
 				local hrp = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if myHrp and hrp and (hrp.Position - myHrp.Position).Magnitude <= 120 then nearPlayers += 1 end
 			end
@@ -396,15 +550,15 @@ return function(ctx: any)
 				if showA then table.insert(lines, "Админов рядом: " .. tostring(#adminsList)) end
 				if showM then table.insert(lines, "Админы: " .. (if #adminsList > 0 then table.concat(adminsList, ", ") else "нет")) end
 				if showE then table.insert(lines, "Активно: " .. tostring(#collectEnabledNames())) end
-				MiscOverlay.BackgroundTransparency = math.clamp(H.getAmt("1/7/BACKGROUND ALPHA", 35) / 100, 0, 0.9)
+				MiscOverlay.BackgroundTransparency = math.clamp(getAmt("1/7/BACKGROUND ALPHA", 35) / 100, 0, 0.9)
 				MiscText.Text = table.concat(lines, "\n"); MiscOverlay.Visible = true
 			else MiscOverlay.Visible = false end
 
-			local radarOn = H.isOn("1/6/BACKGROUND") or H.isOn("1/6/DISPLAY HEADING")
+			local radarOn = isOn("1/6/BACKGROUND") or isOn("1/6/DISPLAY HEADING")
 			RadarBox.Visible = radarOn
 			if radarOn and myHrp then
-				local zoom = math.max(25, H.getAmt("1/6/ZOOM", 120))
-				RadarBox.BackgroundTransparency = math.clamp(H.getAmt("1/6/BACKGROUND ALPHA", 35) / 100, 0, 0.9)
+				local zoom = math.max(25, getAmt("1/6/ZOOM", 120))
+				RadarBox.BackgroundTransparency = math.clamp(getAmt("1/6/BACKGROUND ALPHA", 35) / 100, 0, 0.9)
 				local dotIdx = 0; local yaw = select(2, cam.CFrame:ToEulerAnglesYXZ()); local cosY, sinY = math.cos(yaw), math.sin(yaw)
 				for _, plr in ipairs(Players:GetPlayers()) do
 					if plr == lp then continue end
@@ -415,62 +569,62 @@ return function(ctx: any)
 					if math.sqrt(rx * rx + rz * rz) <= 1 then
 						dotIdx += 1; local dot = getRadarDot(dotIdx)
 						dot.Position = UDim2.new(0.5 + rx * 0.44, 0, 0.5 + rz * 0.44, 0)
-						dot.BackgroundColor3 = if H.isAdminPlayer(plr) then Theme.Amber elseif H.isFriendTarget(plr) then Color3.fromRGB(70, 220, 120) else Color3.fromRGB(255, 80, 95)
+						dot.BackgroundColor3 = if isAdminPlayer(plr) then Theme.Amber elseif isFriendTarget(plr) then Color3.fromRGB(70, 220, 120) else Color3.fromRGB(255, 80, 95)
 						dot.Visible = true
 					end
 				end
 				for i = dotIdx + 1, #radarDots do radarDots[i].Visible = false end
 			else for _, dot in ipairs(radarDots) do dot.Visible = false end end
 
-			local pMaster, fMaster, aMaster = H.isOn("1/0/master"), H.isOn("1/1/master"), H.isOn("1/2/master")
+			local pMaster, fMaster, aMaster = isOn("1/0/master"), isOn("1/1/master"), isOn("1/2/master")
 			for plr, d in pairs(playerEspData) do if not plr.Parent then destroyVisualEntry(d); playerEspData[plr] = nil end end
 			for _, plr in ipairs(Players:GetPlayers()) do
 				if plr == lp then continue end
 				local char = plr.Character; local hrp = char and char:FindFirstChild("HumanoidRootPart") :: BasePart?; local hum = char and char:FindFirstChildOfClass("Humanoid")
 				if not char or not hrp or not hum then continue end
-				local isAdm, isFr = H.isAdminPlayer(plr), H.isFriendTarget(plr)
+				local isAdm, isFr = isAdminPlayer(plr), isFriendTarget(plr)
 				local sec = if isAdm and aMaster then "1/2/" elseif isFr and fMaster then "1/1/" else "1/0/"
 				local active = (sec == "1/2/" and aMaster) or (sec == "1/1/" and fMaster) or (sec == "1/0/" and pMaster)
 				local d = playerEspData[plr]; if not d then d = newVisualEntry(); playerEspData[plr] = d end
-				if not active or (H.isOn(sec .. "IGNORE DEAD") and H.isPlayerDead(char, hum)) then destroyVisualEntry(d); continue end
+				if not active or (isOn(sec .. "IGNORE DEAD") and isPlayerDead(char, hum)) then destroyVisualEntry(d); continue end
 				local dist = if myHrp then (hrp.Position - myHrp.Position).Magnitude else 0
 				if dist > 450 then destroyVisualEntry(d); continue end
-				local color = if isAdm then H.getColor3("1/2/GLOW AND CHAMS", Theme.Amber) elseif isFr then H.getColor3("1/1/GLOW AND CHAMS", Color3.fromRGB(70, 220, 120)) else H.getColor3("1/0/GLOW AND CHAMS", getHealthColor(hum.Health, hum.MaxHealth))
+				local color = if isAdm then getColor3("1/2/GLOW AND CHAMS", Theme.Amber) elseif isFr then getColor3("1/1/GLOW AND CHAMS", Color3.fromRGB(70, 220, 120)) else getColor3("1/0/GLOW AND CHAMS", getHealthColor(hum.Health, hum.MaxHealth))
 				local info: { string } = {}
-				if H.isOn(sec .. "NAMES") then table.insert(info, (if isAdm then "[ADM] " else "") .. plr.Name) end
-				if H.isOn(sec .. "ID") then table.insert(info, "ID:" .. tostring(plr.UserId)) end
-				if H.isOn(sec .. "FRACTIONS") and plr.Team then table.insert(info, plr.Team.Name) end
-				if H.isOn(sec .. "WEAPON NAMES") then local tool = char:FindFirstChildOfClass("Tool"); if tool then table.insert(info, tool.Name) end end
-				if H.isOn(sec .. "DISTANCE") then table.insert(info, string.format("%.0fm", dist)) end
-				if H.isOn(sec .. "IN GREEN ZONE") and char:GetAttribute("GreenZone") == true then table.insert(info, "GZ") end
-				local armVal, armMax = H.getArmorValue(plr, char)
+				if isOn(sec .. "NAMES") then table.insert(info, (if isAdm then "[ADM] " else "") .. plr.Name) end
+				if isOn(sec .. "ID") then table.insert(info, "ID:" .. tostring(plr.UserId)) end
+				if isOn(sec .. "FRACTIONS") and plr.Team then table.insert(info, plr.Team.Name) end
+				if isOn(sec .. "WEAPON NAMES") then local tool = char:FindFirstChildOfClass("Tool"); if tool then table.insert(info, tool.Name) end end
+				if isOn(sec .. "DISTANCE") then table.insert(info, string.format("%.0fm", dist)) end
+				if isOn(sec .. "IN GREEN ZONE") and char:GetAttribute("GreenZone") == true then table.insert(info, "GZ") end
+				local armVal, armMax = getArmorValue(plr, char)
 				renderBoxAndBars(cam, d, char, color, hum.Health, hum.MaxHealth, armVal, armMax, {
-					box2d = H.isOn(sec .. "2D BOX"),
-					box3d = H.isOn(sec .. "3D BOX"),
-					glow = H.isOn(sec .. "GLOW AND CHAMS"),
-					tracer = H.isOn(sec .. "LINES"),
-					skeleton = H.isOn(sec .. "SKELETON"),
-					hpBar = H.isOn(sec .. "HEALTH BAR"),
-					armorBar = H.isOn(sec .. "ARMOR BAR"),
+					box2d = isOn(sec .. "2D BOX"),
+					box3d = isOn(sec .. "3D BOX"),
+					glow = isOn(sec .. "GLOW AND CHAMS"),
+					tracer = isOn(sec .. "LINES"),
+					skeleton = isOn(sec .. "SKELETON"),
+					hpBar = isOn(sec .. "HEALTH BAR"),
+					armorBar = isOn(sec .. "ARMOR BAR"),
 					text = table.concat(info, " | "),
 					origin = origin,
 				})
 			end
 
-			if H.isOn("1/3/master") then
-				for _, m in ipairs(H.getCachedNpcs()) do
+			if isOn("1/3/master") then
+				for _, m in ipairs(getCachedNpcs()) do
 					if not m.Parent then local old = npcEspData[m]; if old then destroyVisualEntry(old); npcEspData[m] = nil end; continue end
 					local hum = m:FindFirstChildOfClass("Humanoid"); local hrp = m:FindFirstChild("HumanoidRootPart") :: BasePart?; if not hum or not hrp then continue end
 					local dist = if myHrp then (hrp.Position - myHrp.Position).Magnitude else 0; if dist > 400 then continue end
 					local d = npcEspData[m]; if not d then d = newVisualEntry(); npcEspData[m] = d end
-					local parts: { string } = {}; if H.isOn("1/3/NAMES") then table.insert(parts, "[BOT] " .. m.Name) end; if H.isOn("1/3/DISTANCE") then table.insert(parts, string.format("%.0fm", dist)) end
-					renderBoxAndBars(cam, d, m, H.getColor3("1/3/GLOW AND CHAMS", Color3.fromRGB(255, 115, 70)), hum.Health, hum.MaxHealth, nil, nil, {
-						box2d = H.isOn("1/3/2D BOX"),
-						box3d = H.isOn("1/3/3D BOX"),
-						glow = H.isOn("1/3/GLOW AND CHAMS"),
-						tracer = H.isOn("1/3/LINES"),
-						skeleton = H.isOn("1/3/SKELETON"),
-						hpBar = H.isOn("1/3/HEALTH BAR"),
+					local parts: { string } = {}; if isOn("1/3/NAMES") then table.insert(parts, "[BOT] " .. m.Name) end; if isOn("1/3/DISTANCE") then table.insert(parts, string.format("%.0fm", dist)) end
+					renderBoxAndBars(cam, d, m, getColor3("1/3/GLOW AND CHAMS", Color3.fromRGB(255, 115, 70)), hum.Health, hum.MaxHealth, nil, nil, {
+						box2d = isOn("1/3/2D BOX"),
+						box3d = isOn("1/3/3D BOX"),
+						glow = isOn("1/3/GLOW AND CHAMS"),
+						tracer = isOn("1/3/LINES"),
+						skeleton = isOn("1/3/SKELETON"),
+						hpBar = isOn("1/3/HEALTH BAR"),
 						armorBar = false,
 						text = table.concat(parts, " | "),
 						origin = origin,
@@ -478,18 +632,18 @@ return function(ctx: any)
 				end
 			else clearVisualMap(npcEspData) end
 
-			if H.isOn("1/4/master") then
+			if isOn("1/4/master") then
 				for _, seat in ipairs(cachedSeats) do
 					if not seat.Parent then continue end
 					local model = seat:FindFirstAncestorOfClass("Model"); if not model or not myHrp then continue end
 					local dist = (seat.Position - myHrp.Position).Magnitude; if dist > 500 then continue end
 					local d = vehEspData[model]; if not d then d = newVisualEntry(); vehEspData[model] = d end
-					local parts: { string } = {}; if H.isOn("1/4/NAMES") then table.insert(parts, model.Name) end; if H.isOn("1/4/STATUS") then table.insert(parts, if seat.Occupant then "BUSY" else "FREE") end; if H.isOn("1/4/DISTANCE") then table.insert(parts, string.format("%.0fm", dist)) end
-					renderBoxAndBars(cam, d, model, H.getColor3("1/4/GLOW AND CHAMS", Color3.fromRGB(64, 196, 255)), nil, nil, nil, nil, {
-						box2d = H.isOn("1/4/2D BOX"),
-						box3d = H.isOn("1/4/3D BOX"),
-						glow = H.isOn("1/4/GLOW AND CHAMS"),
-						tracer = H.isOn("1/4/LINES"),
+					local parts: { string } = {}; if isOn("1/4/NAMES") then table.insert(parts, model.Name) end; if isOn("1/4/STATUS") then table.insert(parts, if seat.Occupant then "BUSY" else "FREE") end; if isOn("1/4/DISTANCE") then table.insert(parts, string.format("%.0fm", dist)) end
+					renderBoxAndBars(cam, d, model, getColor3("1/4/GLOW AND CHAMS", Color3.fromRGB(64, 196, 255)), nil, nil, nil, nil, {
+						box2d = isOn("1/4/2D BOX"),
+						box3d = isOn("1/4/3D BOX"),
+						glow = isOn("1/4/GLOW AND CHAMS"),
+						tracer = isOn("1/4/LINES"),
 						skeleton = false,
 						hpBar = false,
 						armorBar = false,
@@ -499,18 +653,18 @@ return function(ctx: any)
 				end
 			else clearVisualMap(vehEspData) end
 
-			if H.isOn("1/5/master") then
-				local filteredNames = State.Library["6/2/"]; local onlyFiltered = H.isOn("1/5/ONLY FILTERED")
+			if isOn("1/5/master") then
+				local filteredNames = State.Library and State.Library["6/2/"]; local onlyFiltered = isOn("1/5/ONLY FILTERED")
 				for _, inst in ipairs(workspace:GetChildren()) do
 					if inst:IsA("Model") and Players:GetPlayerFromCharacter(inst) == nil and not inst:FindFirstChildOfClass("Humanoid") then
 						if onlyFiltered and (not filteredNames or not filteredNames[inst.Name]) then continue end
 						local dist = if myHrp then (inst:GetPivot().Position - myHrp.Position).Magnitude else 0; if dist > 350 then continue end
 						local d = objEspData[inst]; if not d then d = newVisualEntry(); objEspData[inst] = d end
-						local parts: { string } = {}; if H.isOn("1/5/NAMES") then table.insert(parts, inst.Name) end; if H.isOn("1/5/DISTANCE") then table.insert(parts, string.format("%.0fm", dist)) end
-						renderBoxAndBars(cam, d, inst, H.getColor3("1/5/GLOW AND CHAMS", Color3.fromRGB(185, 130, 255)), nil, nil, nil, nil, {
+						local parts: { string } = {}; if isOn("1/5/NAMES") then table.insert(parts, inst.Name) end; if isOn("1/5/DISTANCE") then table.insert(parts, string.format("%.0fm", dist)) end
+						renderBoxAndBars(cam, d, inst, getColor3("1/5/GLOW AND CHAMS", Color3.fromRGB(185, 130, 255)), nil, nil, nil, nil, {
 							box2d = false,
 							box3d = false,
-							glow = H.isOn("1/5/GLOW AND CHAMS"),
+							glow = isOn("1/5/GLOW AND CHAMS"),
 							tracer = false,
 							skeleton = false,
 							hpBar = false,
@@ -529,6 +683,7 @@ return function(ctx: any)
 		if espConn then espConn:Disconnect(); espConn = nil end
 		clearVisualMap(playerEspData); clearVisualMap(npcEspData); clearVisualMap(vehEspData); clearVisualMap(objEspData)
 		CrosshairGui.Visible = false; MiscOverlay.Visible = false; RadarBox.Visible = false; EspLayer.Visible = false
+		if fallbackGui then fallbackGui:Destroy(); fallbackGui = nil end
 	end
 
 	return { Mount = Mount, Unmount = Unmount }
