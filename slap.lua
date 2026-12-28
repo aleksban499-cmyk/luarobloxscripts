@@ -1,5 +1,5 @@
 -- language: Lua, target: Roblox (Kemerovo RP), executor any
--- apathy v2.2 | Rayfield Amethyst | anti-flip vehicle + global noclip + yaw-only flight + toggleable car ram
+-- apathy v2.3 | Rayfield Amethyst | anti-flip vehicle + global noclip + yaw-only flight + directional car ram
 local okRay, Rayfield = pcall(function()
 	return loadstring(game:HttpGet('https://sirius.menu/rayfield'))()
 end)
@@ -22,17 +22,33 @@ local vehicleSpeed = 120
 local vehicleRoot = nil
 local vehicleModel = nil
 local vehicleBV = nil
-local vehicleBG = nil -- BodyGyro to prevent flip
+local vehicleBG = nil
 local vehicleConn = nil
 local vehicleMonitor = nil
 
 -- RAM STATE (stays on until toggled off or exited vehicle)
 local selectedTargetName = nil
+local ramDirection = "Auto (Predict)"
+local ramDistanceOffset = 14
 local ramActive = false
 local ramSpeed = 260
 local ramConn = nil
 local ramBV = nil
 local ramBG = nil
+local ramOrbitAngle = 0
+
+local RAM_DIRECTIONS = {
+	"Auto (Predict)",
+	"Left -> Right",
+	"Right -> Left",
+	"Top -> Down",
+	"Bottom -> Up",
+	"Front -> Back",
+	"Back -> Front",
+	"Diag TL -> BR",
+	"Diag TR -> BL",
+	"Orbit / Spin"
+}
 
 local playerNoclip = false
 local carNoclip = false
@@ -190,7 +206,60 @@ local function setVehicleFly(state)
 	end
 end
 
--- ===================== CONTINUOUS CAR RAM =====================
+-- ===================== DIRECTIONAL CAR RAM =====================
+local function getRamApproachPoint(tRoot, rootPos, dt)
+	local basePos = tRoot.Position + (tRoot.AssemblyLinearVelocity * 0.12)
+	local camCF = Camera.CFrame
+	local camRight = Vector3.new(camCF.RightVector.X, 0, camCF.RightVector.Z)
+	if camRight.Magnitude > 0.001 then
+		camRight = camRight.Unit
+	else
+		camRight = Vector3.new(1, 0, 0)
+	end
+
+	local camForward = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z)
+	if camForward.Magnitude > 0.001 then
+		camForward = camForward.Unit
+	else
+		camForward = Vector3.new(0, 0, -1)
+	end
+
+	local d = ramDistanceOffset
+	local mode = ramDirection
+
+	if mode == "Auto (Predict)" then
+		return basePos
+	elseif mode == "Left -> Right" then
+		-- заходим слева от цели и бьём вправо
+		return basePos - (camRight * d)
+	elseif mode == "Right -> Left" then
+		-- заходим справа от цели и бьём влево
+		return basePos + (camRight * d)
+	elseif mode == "Top -> Down" then
+		-- заходим сверху и продавливаем вниз
+		return basePos + Vector3.new(0, d, 0)
+	elseif mode == "Bottom -> Up" then
+		-- заходим снизу и подбрасываем вверх
+		return basePos - Vector3.new(0, d * 0.7, 0)
+	elseif mode == "Front -> Back" then
+		-- заходим спереди цели и сносим назад
+		return basePos + (tRoot.CFrame.LookVector * d)
+	elseif mode == "Back -> Front" then
+		-- заходим со спины цели и толкаем вперёд
+		return basePos - (tRoot.CFrame.LookVector * d)
+	elseif mode == "Diag TL -> BR" then
+		return basePos - (camRight * d * 0.75) + (camForward * d * 0.75)
+	elseif mode == "Diag TR -> BL" then
+		return basePos + (camRight * d * 0.75) + (camForward * d * 0.75)
+	elseif mode == "Orbit / Spin" then
+		ramOrbitAngle = (ramOrbitAngle + dt * 5.5) % (math.pi * 2)
+		local offset = Vector3.new(math.cos(ramOrbitAngle) * d, 1.5, math.sin(ramOrbitAngle) * d)
+		return basePos + offset
+	end
+
+	return basePos
+end
+
 local function stopCarRam(rootPart)
 	ramActive = false
 	if ramConn then
@@ -216,22 +285,20 @@ local function stopCarRam(rootPart)
 end
 
 local function triggerCarRam()
-	-- если таран уже включён — выключаем только по повторному нажатию
 	if ramActive then
 		stopCarRam(getVehicleRoot())
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = "Таран выключен.",
 			Duration = 2
 		})
 		return
 	end
 
-	-- работает только когда игрок сидит в автомобиле
 	local root = getVehicleRoot()
 	if not root then
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = "Сядь в автомобиль перед включением тарана.",
 			Duration = 3
 		})
@@ -240,7 +307,7 @@ local function triggerCarRam()
 
 	if not selectedTargetName or selectedTargetName == "" then
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = "Сначала выбери игрока из списка.",
 			Duration = 3
 		})
@@ -250,7 +317,7 @@ local function triggerCarRam()
 	local targetPlayer = Players:FindFirstChild(selectedTargetName)
 	if not targetPlayer then
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = "Игрок не найден.",
 			Duration = 3
 		})
@@ -262,6 +329,7 @@ local function triggerCarRam()
 	end
 
 	ramActive = true
+	ramOrbitAngle = 0
 
 	ramBV = Instance.new("BodyVelocity")
 	ramBV.Name = "ApathyRamBV"
@@ -278,12 +346,12 @@ local function triggerCarRam()
 	ramBG.Parent = root
 
 	Rayfield:Notify({
-		Title = "apathy v2",
-		Content = "Таран включён → " .. targetPlayer.Name .. ". Нажми ещё раз для стопа.",
+		Title = "apathy v2.3",
+		Content = string.format("Таран → %s [%s]", targetPlayer.Name, ramDirection),
 		Duration = 3
 	})
 
-	ramConn = RunService.Heartbeat:Connect(function()
+	ramConn = RunService.Heartbeat:Connect(function(dt)
 		if not ramActive then return end
 
 		local currentRoot = getVehicleRoot()
@@ -309,11 +377,41 @@ local function triggerCarRam()
 		ramBG.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, 0, 0)
 
 		local predictedPos = tRoot.Position + (tRoot.AssemblyLinearVelocity * 0.12)
-		local dir = predictedPos - root.Position
+		local approachPoint = getRamApproachPoint(tRoot, root.Position, dt)
+
+		-- Если ещё далеко от точки захода — обходим с нужного направления,
+		-- а вблизи уже пробиваем сквозь цель по заданному вектору.
+		local toApproach = approachPoint - root.Position
+		local toTarget = predictedPos - root.Position
+		local goalPos = (toTarget.Magnitude > ramDistanceOffset * 1.35 and ramDirection ~= "Auto (Predict)")
+			and approachPoint
+			or predictedPos
+
+		local dir = goalPos - root.Position
 		if dir.Magnitude > 0.05 then
-			ramBV.Velocity = dir.Unit * ramSpeed
+			local speedMul = (ramDirection == "Top -> Down" or ramDirection == "Bottom -> Up") and 1.15 or 1.0
+			ramBV.Velocity = dir.Unit * (ramSpeed * speedMul)
 		else
 			ramBV.Velocity = Vector3.zero
+		end
+
+		-- Лёгкий докрут вектора при слаппе влево/вправо/вверх/вниз
+		if toTarget.Magnitude < ramDistanceOffset * 0.9 then
+			local camCF = Camera.CFrame
+			local camRight = Vector3.new(camCF.RightVector.X, 0, camCF.RightVector.Z)
+			if camRight.Magnitude > 0.001 then camRight = camRight.Unit end
+
+			local extra = Vector3.zero
+			if ramDirection == "Left -> Right" then
+				extra = camRight * (ramSpeed * 0.35)
+			elseif ramDirection == "Right -> Left" then
+				extra = -camRight * (ramSpeed * 0.35)
+			elseif ramDirection == "Top -> Down" then
+				extra = Vector3.new(0, -ramSpeed * 0.45, 0)
+			elseif ramDirection == "Bottom -> Up" then
+				extra = Vector3.new(0, ramSpeed * 0.45, 0)
+			end
+			ramBV.Velocity = ramBV.Velocity + extra
 		end
 	end)
 end
@@ -534,14 +632,14 @@ end
 
 -- ===================== UI =====================
 local Window = Rayfield:CreateWindow({
-	Name = "apathy v2.2",
-	LoadingTitle = "apathy v2.2",
-	LoadingSubtitle = "Kemerovo RP — toggle ram",
+	Name = "apathy v2.3",
+	LoadingTitle = "apathy v2.3",
+	LoadingSubtitle = "Kemerovo RP — directional ram",
 	Theme = "Amethyst",
 	ConfigurationSaving = {
 		Enabled = true,
 		FolderName = "apathy",
-		FileName = "apathy_v2_antiflip"
+		FileName = "apathy_v2_3_directional"
 	},
 	Discord = { Enabled = false },
 	KeySystem = false
@@ -556,7 +654,7 @@ MainTab:CreateToggle({
 	Callback = function(Value)
 		setVehicleFly(Value)
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = Value and "Car Flight ON — anti-flip active. W/S forward, E/Q up/down." or "Car Flight OFF",
 			Duration = 3
 		})
@@ -594,6 +692,33 @@ local TargetDropdown = MainTab:CreateDropdown({
 	end
 })
 
+MainTab:CreateDropdown({
+	Name = "Slap / Ram Direction",
+	Options = RAM_DIRECTIONS,
+	CurrentOption = {"Auto (Predict)"},
+	MultipleOptions = false,
+	Flag = "RamDirection",
+	Callback = function(Option)
+		if type(Option) == "table" then
+			ramDirection = Option[1] or "Auto (Predict)"
+		else
+			ramDirection = Option or "Auto (Predict)"
+		end
+	end
+})
+
+MainTab:CreateSlider({
+	Name = "Approach Offset",
+	Range = {4, 40},
+	Increment = 1,
+	Suffix = " studs",
+	CurrentValue = 14,
+	Flag = "RamOffset",
+	Callback = function(Value)
+		ramDistanceOffset = Value
+	end
+})
+
 MainTab:CreateSlider({
 	Name = "Ram Speed",
 	Range = {120, 600},
@@ -620,7 +745,7 @@ MainTab:CreateToggle({
 	Callback = function(Value)
 		setCarNoclip(Value)
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = Value and "Car Noclip ON" or "Car Noclip OFF",
 			Duration = 3
 		})
@@ -633,7 +758,7 @@ MainTab:CreateToggle({
 	Callback = function(Value)
 		setGlobalVehicleNoclip(Value)
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = Value and "Global Vehicle Noclip ON — all cars pass through walls" or "Global Vehicle Noclip OFF",
 			Duration = 3
 		})
@@ -647,7 +772,7 @@ MainTab:CreateToggle({
 	Callback = function(Value)
 		setPlayerNoclip(Value)
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = Value and "Player Noclip ON" or "Player Noclip OFF",
 			Duration = 3
 		})
@@ -661,7 +786,7 @@ MainTab:CreateToggle({
 	Callback = function(Value)
 		setESP(Value)
 		Rayfield:Notify({
-			Title = "apathy v2",
+			Title = "apathy v2.3",
 			Content = Value and "ESP ON" or "ESP OFF",
 			Duration = 3
 		})
@@ -670,7 +795,7 @@ MainTab:CreateToggle({
 MainTab:CreateSection("Info")
 MainTab:CreateParagraph({
 	Title = "Controls",
-	Content = "Car Flight (anti-flip): sit → toggle → W forward, S backward, E/Space up, Q/Ctrl down.\nToggle Car Ram: sit in car → pick player → press button to start, press again to stop.\nGlobal Vehicle Noclip: ALL vehicles in the map pass through walls and each other.\nESP: boxes + name + distance on all players."
+	Content = "Slap / Ram Direction: choose Left->Right, Right->Left, Top->Down, Bottom->Up, Front/Back, Diagonals or Orbit.\nApproach Offset: distance for lining up the slap before impact.\nToggle Car Ram: sit in car → pick player & direction → press to start/stop."
 })
 
 -- ===================== EVENTS & CLEANUP =====================
@@ -719,8 +844,8 @@ LocalPlayer.CharacterRemoving:Connect(function()
 end)
 
 Rayfield:Notify({
-	Title = "apathy v2.2",
-	Content = "loaded — anti-flip · global noclip · toggle ram",
+	Title = "apathy v2.3",
+	Content = "loaded — directional slap ram ready",
 	Duration = 4
 })
 Rayfield:LoadConfiguration()
